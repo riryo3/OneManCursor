@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261103-75";
+    private const string BuildTag = "Build 20261130-76";
 
     private static string SpecId(string spec)
     {
@@ -390,6 +390,7 @@ internal static class Program
             sb.AppendLine("push=" + (configKv.TryGetValue("push", out v) ? v : ""));
             sb.AppendLine("solo=" + (soloMode ? "1" : ""));
             sb.AppendLine("admin=" + (configKv.TryGetValue("admin", out v) ? v : ""));
+            sb.AppendLine("fakecursor=" + (configKv.TryGetValue("fakecursor", out v) ? v : ""));
             sb.AppendLine("updatecheck=" + (configKv.TryGetValue("updatecheck", out v) ? v : ""));
             sb.AppendLine("paircodes=" + (configKv.TryGetValue("paircodes", out v) ? v : ""));
             sb.AppendLine("pairlastts=" + (configKv.TryGetValue("pairlastts", out v) ? v : ""));
@@ -1014,6 +1015,79 @@ internal static class Program
         }, null);
     }
 
+    // ---- 偽カーソル(マウスが無い PC 向け) ----
+    // マウスをつないでいない Windows は、画面にカーソルを描かない。Mac から操作を渡しても
+    // どこにカーソルがあるか見えないので、保持中は代わりの矢印を自分で重ねて描く。
+    // クリックは素通りする。設定(ini の fakecursor): 空 = 自動(マウスが無いときだけ) / on = 常に / off = 出さない
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public int ptX; public int ptY; }
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+    private static Form fakeCur;
+    private static int fakeX = int.MinValue, fakeY = int.MinValue;
+
+    private static string FakeCursorMode()
+    {
+        string v;
+        return configKv.TryGetValue("fakecursor", out v) && (v == "on" || v == "off") ? v : "auto";
+    }
+
+    /// 本物のカーソルが画面に出ていないか(マウスが無い、またはカーソルが非表示)
+    private static bool SystemCursorMissing()
+    {
+        if (GetSystemMetrics(19) == 0) return true; // SM_MOUSEPRESENT: マウスが1つも無い
+        CURSORINFO ci = new CURSORINFO();
+        ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        return GetCursorInfo(ref ci) && (ci.flags & 1) == 0; // CURSOR_SHOWING が立っていない
+    }
+
+    private static Form MakeFakeCursor()
+    {
+        GlowForm f = new GlowForm();
+        f.FormBorderStyle = FormBorderStyle.None;
+        f.ShowInTaskbar = false;
+        f.TopMost = true;
+        f.StartPosition = FormStartPosition.Manual;
+        f.BackColor = Color.Magenta;
+        f.TransparencyKey = Color.Magenta;
+        float scale;
+        using (Graphics g0 = f.CreateGraphics()) scale = g0.DpiX / 96f;
+        f.ClientSize = new Size((int)(16 * scale) + 2, (int)(24 * scale) + 2);
+        f.Paint += delegate(object sender, PaintEventArgs e)
+        {
+            // 標準の矢印に近い形。先端が (1,1) になるよう、輪郭の分だけずらして描く
+            float[][] pts = new float[][] {
+                new float[] { 0, 0 }, new float[] { 0, 17 }, new float[] { 4, 13 }, new float[] { 7, 20 },
+                new float[] { 10, 19 }, new float[] { 7, 12 }, new float[] { 12, 12 } };
+            Point[] poly = new Point[pts.Length];
+            for (int i = 0; i < pts.Length; i++) poly[i] = new Point((int)(pts[i][0] * scale) + 1, (int)(pts[i][1] * scale) + 1);
+            e.Graphics.FillPolygon(Brushes.White, poly);
+            using (Pen pen = new Pen(Color.Black, Math.Max(1f, scale)))
+                e.Graphics.DrawPolygon(pen, poly);
+        };
+        return f;
+    }
+
+    /// UI スレッドのタイマーから呼ぶ。保持中(Mac から操作を受けている間)だけ、カーソルの位置に矢印を出す
+    private static void UpdateFakeCursor()
+    {
+        string mode = FakeCursorMode();
+        bool want = holding && !secureDesktop && mode != "off" && (mode == "on" || SystemCursorMissing());
+        if (!want)
+        {
+            if (fakeCur != null && fakeCur.Visible) { fakeCur.Hide(); fakeX = int.MinValue; }
+            return;
+        }
+        if (fakeCur == null) fakeCur = MakeFakeCursor();
+        int x = (int)vx - 1, y = (int)vy - 1;
+        if (!fakeCur.Visible) { fakeCur.Show(); fakeX = int.MinValue; }
+        if (x != fakeX || y != fakeY)
+        {
+            fakeCur.Location = new Point(x, y);
+            fakeX = x; fakeY = y;
+        }
+    }
+
     // ---- 端ボーダー表示 (Mac 版 EdgeGlow と同じ見た目) ----
     // 保持中にカーソルがいずれかの移動先 (リンクのある端) の56px以内に入ると、移動できる
     // 区間が全部、それぞれの行き先マシンの色ではっきり光る (95%)。輪郭全体を一番近い色で
@@ -1449,7 +1523,7 @@ internal static class Program
     // 新しい版があればトレイのメニューで知らせる。入れ替えはユーザーが「更新」を押したときだけ。
     // zip は GitHub が付ける SHA-256 と照合してから使う。動作中の exe は上書きできないが
     // 名前の変更はできるので、古い exe を .old にして新しい exe を置き、再起動する
-    private const string AppVersion = "1.1.8";
+    private const string AppVersion = "1.1.9";
     private const string ReleaseApi = "https://api.github.com/repos/riryo3/OneManCursor/releases/latest";
     private const string WinAsset = "OneManCursor-Windows.zip";
 
@@ -1747,6 +1821,25 @@ internal static class Program
                 SaveConfig();
             };
             menu.Items.Add(soloItem);
+            ToolStripMenuItem fakeParent = new ToolStripMenuItem("偽カーソル（マウスが無い PC 向け）");
+            string[] fakeKeys = new string[] { "auto", "on", "off" };
+            string[] fakeNames = new string[] { "自動（マウスが無いときだけ表示）", "常に表示", "表示しない" };
+            ToolStripMenuItem[] fakeItems = new ToolStripMenuItem[3];
+            for (int fi = 0; fi < 3; fi++)
+            {
+                string key = fakeKeys[fi];
+                ToolStripMenuItem it = new ToolStripMenuItem(fakeNames[fi]);
+                it.Checked = FakeCursorMode() == key;
+                fakeItems[fi] = it;
+                it.Click += delegate
+                {
+                    configKv["fakecursor"] = key == "auto" ? "" : key;
+                    SaveConfig();
+                    for (int k = 0; k < 3; k++) fakeItems[k].Checked = fakeKeys[k] == key;
+                };
+                fakeParent.DropDownItems.Add(it);
+            }
+            menu.Items.Add(fakeParent);
             ToolStripMenuItem adminItem = new ToolStripMenuItem("管理者権限で実行 (管理者のアプリにも入力できる)");
             adminItem.Checked = IsElevated();
             adminItem.Click += delegate
@@ -1814,6 +1907,11 @@ internal static class Program
             watch.Interval = 250;
             watch.Tick += delegate { try { WatchDesktop(); } catch (Exception) { } };
             watch.Start();
+            // 偽カーソルの位置合わせ(約60回/秒)
+            System.Windows.Forms.Timer fakeTimer = new System.Windows.Forms.Timer();
+            fakeTimer.Interval = 16;
+            fakeTimer.Tick += delegate { try { UpdateFakeCursor(); } catch (Exception) { } };
+            fakeTimer.Start();
             // 押されたままの入力の掃除(起点から入力が途絶えたとき)
             System.Windows.Forms.Timer heldTimer = new System.Windows.Forms.Timer();
             heldTimer.Interval = 2000;

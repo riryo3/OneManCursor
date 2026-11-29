@@ -48,6 +48,13 @@ jobs:
           Compress-Archive -Path OneManCursor.exe, OneManCursor.cs, README-Windows.txt, build.bat `
             -DestinationPath ../OneManCursor-Windows.zip
 
+      - name: Keep zip as artifact (push builds)
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: OneManCursor-Windows
+          path: OneManCursor-Windows.zip
+
       - name: Upload to release
         if: env.TAG != ''
         shell: pwsh

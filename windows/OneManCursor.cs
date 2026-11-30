@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261130-77";
+    private const string BuildTag = "Build 20261130-78";
 
     private static string SpecId(string spec)
     {
@@ -1025,6 +1025,33 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     private static int fakeRaiseTick;
 
+    // ---- Windows 起動時の自動起動 (HKCU\\...\\Run。管理者権限は不要) ----
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "OneManCursor";
+    private static string RunCommand() { return "\"" + Application.ExecutablePath + "\""; }
+    private static bool StartupEnabled()
+    {
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath))
+                return k != null && k.GetValue(RunValueName) != null;
+        }
+        catch (Exception) { return false; }
+    }
+    private static bool SetStartup(bool on)
+    {
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKeyPath))
+            {
+                if (on) k.SetValue(RunValueName, RunCommand());
+                else k.DeleteValue(RunValueName, false);
+            }
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
     private static Form fakeCur;
     private static int fakeX = int.MinValue, fakeY = int.MinValue;
 
@@ -1877,6 +1904,18 @@ internal static class Program
                 SaveConfig();
             };
             menu.Items.Add(updateAutoItem);
+            // 登録済みなら、exe を移動していても今の場所へ登録し直す
+            if (StartupEnabled()) SetStartup(true);
+            ToolStripMenuItem startupItem = new ToolStripMenuItem("Windows 起動時に自動で起動");
+            startupItem.Checked = StartupEnabled();
+            startupItem.Click += delegate
+            {
+                bool want = !startupItem.Checked;
+                if (!SetStartup(want))
+                    MessageBox.Show("スタートアップの設定を変更できませんでした。", "ワンマンカーソル");
+                startupItem.Checked = StartupEnabled();
+            };
+            menu.Items.Add(startupItem);
             menu.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem pairParent = new ToolStripMenuItem("ペアリング（リモート再起動）");
             pairParent.DropDownItems.Add("ペアリングコードを入力…", null, delegate

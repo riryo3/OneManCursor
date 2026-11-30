@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261130-78";
+    private const string BuildTag = "Build 20261130-79";
 
     private static string SpecId(string spec)
     {
@@ -285,10 +285,32 @@ internal static class Program
     }
 
     // ---- 設定ファイル ----
+    private static string configPathCache;
+    /// 設定ファイルの場所。exe のフォルダに書き込めればそこ、書き込めない場所(Program Files など)なら
+    /// %APPDATA%\OneManCursor。置き場所が変わっても ID が変わらないよう、場所は書き込み可否だけで決める
+    private static string ConfigPath()
+    {
+        if (configPathCache != null) return configPathCache;
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        try
+        {
+            string probe = Path.Combine(dir, ".config-probe");
+            File.WriteAllText(probe, ""); File.Delete(probe);
+            configPathCache = Path.Combine(dir, "OneManCursor.ini");
+        }
+        catch (Exception)
+        {
+            string ad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OneManCursor");
+            try { Directory.CreateDirectory(ad); } catch (Exception) { }
+            configPathCache = Path.Combine(ad, "OneManCursor.ini");
+        }
+        return configPathCache;
+    }
+
     private static void LoadConfig()
     {
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string path = Path.Combine(dir, "OneManCursor.ini");
+        string path = ConfigPath();
+        string dir = Path.GetDirectoryName(path);
         // 旧名(FinderSwipePeer.ini)の設定があれば引き継ぐ(ID が変わると Mac 側で別人に見えるため)
         string oldPath = Path.Combine(dir, "FinderSwipePeer.ini");
         if (!File.Exists(path) && File.Exists(oldPath))
@@ -378,7 +400,7 @@ internal static class Program
     {
         try
         {
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "OneManCursor.ini");
+            string path = ConfigPath();
             SaveLinks();
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("; ワンマンカーソル Windows 設定 (隣は自動でも覚えます)");

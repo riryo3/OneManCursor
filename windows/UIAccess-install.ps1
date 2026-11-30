@@ -21,6 +21,19 @@ try {
     $dst = Join-Path $dir 'OneManCursor.exe'
     Copy-Item $src $dst -Force
 
+    # 今までの設定(マシン ID・隣の記憶)を引き継ぐ。ID が変わると Mac 側で別の端末に見える
+    $oldIni = Join-Path $PSScriptRoot 'OneManCursor.ini'
+    $newDir = Join-Path $env:APPDATA 'OneManCursor'
+    $newIni = Join-Path $newDir 'OneManCursor.ini'
+    if ((Test-Path $oldIni) -and -not (Test-Path $newIni)) {
+        New-Item -ItemType Directory -Path $newDir -Force | Out-Null
+        Copy-Item $oldIni $newIni
+        Write-Host "設定を引き継ぎました: $newIni"
+    }
+    elseif (-not (Test-Path $oldIni) -and -not (Test-Path $newIni)) {
+        Write-Host '注意: 以前の設定(OneManCursor.ini)が見つからないため、新しい端末として認識されます。以前使っていたフォルダの OneManCursor.ini を、このスクリプトと同じフォルダに置いて、もう一度実行してください。' -ForegroundColor Yellow
+    }
+
     # このPC用の署名用証明書(なければ作る)
     $subject = 'CN=OneManCursor Local'
     $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey } | Select-Object -First 1

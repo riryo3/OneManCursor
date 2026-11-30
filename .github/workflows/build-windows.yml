@@ -40,12 +40,19 @@ jobs:
             /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll `
             /reference:System.IO.Compression.FileSystem.dll OneManCursor.cs
           if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました' }
+          # スタートメニューの上にも出すための UIAccess 版(署名して Program Files に置かないと起動しない)
+          & $csc /nologo /platform:x64 /target:winexe /out:OneManCursor-UIAccess.exe `
+            /win32manifest:uiaccess.manifest `
+            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+            /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll `
+            /reference:System.IO.Compression.FileSystem.dll OneManCursor.cs
+          if ($LASTEXITCODE -ne 0) { throw 'UIAccess 版のビルドに失敗しました' }
 
       - name: Make zip
         shell: pwsh
         working-directory: windows
         run: |
-          Compress-Archive -Path OneManCursor.exe, OneManCursor.cs, README-Windows.txt, build.bat `
+          Compress-Archive -Path OneManCursor.exe, OneManCursor-UIAccess.exe, UIAccess-install.ps1, uiaccess.manifest, OneManCursor.cs, README-Windows.txt, build.bat `
             -DestinationPath ../OneManCursor-Windows.zip
 
       - name: Keep zip as artifact (push builds)

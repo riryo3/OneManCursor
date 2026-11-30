@@ -1,0 +1,48 @@
+﻿# ワンマンカーソル: スタートメニューの上にも偽カーソルを出すための導入スクリプト
+# 同じフォルダの OneManCursor-UIAccess.exe に、このPC用の自己署名で署名し、
+# C:\Program Files\OneManCursor へ置きます。管理者権限が必要です(自動で確認が出ます)。
+$ErrorActionPreference = 'Stop'
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
+    exit
+}
+try {
+    $src = Join-Path $PSScriptRoot 'OneManCursor-UIAccess.exe'
+    if (-not (Test-Path $src)) { throw "OneManCursor-UIAccess.exe が見つかりません: $src" }
+
+    Get-Process -Name 'OneManCursor' -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 1
+
+    $dir = Join-Path $env:ProgramFiles 'OneManCursor'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $dst = Join-Path $dir 'OneManCursor.exe'
+    Copy-Item $src $dst -Force
+
+    # このPC用の署名用証明書(なければ作る)
+    $subject = 'CN=OneManCursor Local'
+    $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey } | Select-Object -First 1
+    if (-not $cert) {
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddYears(10)
+    }
+    $cer = Join-Path $env:TEMP 'OneManCursorLocal.cer'
+    Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+    Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+    Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+    Remove-Item $cer -Force
+
+    $sig = Set-AuthenticodeSignature -FilePath $dst -Certificate $cert
+    if ($sig.Status -ne 'Valid') { throw "署名の確認に失敗しました: $($sig.Status) $($sig.StatusMessage)" }
+
+    Write-Host ''
+    Write-Host "導入できました: $dst"
+    Write-Host 'スタートメニューの上にも偽カーソルが出ます。'
+    Write-Host '起動時に自動で起動するには、トレイのメニューで「Windows 起動時に自動で起動」にチェックを入れてください。'
+    # 管理者権限を引き継がないよう、エクスプローラー経由で起動する
+    Start-Process explorer.exe -ArgumentList "`"$dst`""
+}
+catch {
+    Write-Host ''
+    Write-Host "失敗しました: $_" -ForegroundColor Red
+}
+Read-Host 'Enter キーで閉じます'

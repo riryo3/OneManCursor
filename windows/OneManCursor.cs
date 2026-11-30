@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261130-76";
+    private const string BuildTag = "Build 20261130-77";
 
     private static string SpecId(string spec)
     {
@@ -1022,6 +1022,8 @@ internal static class Program
     [StructLayout(LayoutKind.Sequential)]
     private struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public int ptX; public int ptY; }
     [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO pci);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    private static int fakeRaiseTick;
 
     private static Form fakeCur;
     private static int fakeX = int.MinValue, fakeY = int.MinValue;
@@ -1085,6 +1087,13 @@ internal static class Program
         {
             fakeCur.Location = new Point(x, y);
             fakeX = x; fakeY = y;
+        }
+        // タスクバーや右クリックメニューも最前面なので、後から出たものの下に潜らないよう、
+        // 定期的に最前面の一番上へ引き上げ直す(約50msごと。アクティブ化はしない)
+        if (++fakeRaiseTick >= 3)
+        {
+            fakeRaiseTick = 0;
+            SetWindowPos(fakeCur.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13 | 0x40); // NOMOVE|NOSIZE|NOACTIVATE|SHOWWINDOW
         }
     }
 

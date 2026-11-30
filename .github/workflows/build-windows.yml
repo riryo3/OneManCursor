@@ -52,7 +52,7 @@ jobs:
         shell: pwsh
         working-directory: windows
         run: |
-          Compress-Archive -Path OneManCursor.exe, OneManCursor-UIAccess.exe, UIAccess-install.ps1, uiaccess.manifest, OneManCursor.cs, README-Windows.txt, build.bat `
+          Compress-Archive -Path OneManCursor.exe, OneManCursor-UIAccess.exe, UIAccess-install.ps1, UIAccess-install.bat, uiaccess.manifest, OneManCursor.cs, README-Windows.txt, build.bat `
             -DestinationPath ../OneManCursor-Windows.zip
 
       - name: Keep zip as artifact (push builds)

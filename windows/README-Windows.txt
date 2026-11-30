@@ -67,7 +67,7 @@ OneManCursor.ini に保存されます(ini を手で編集する必要はあり�
 ---- スタートメニューの上にも偽カーソルを出したいとき(任意) ----
 通常の OneManCursor.exe では、スタートメニューの下に偽カーソルが隠れることがあります。
 スタートメニューで再起動などを操作したい場合は、次の手順で UIAccess 版を導入します。
-1. zip を展開した状態で、UIAccess-install.ps1 を右クリックし「PowerShell で実行」
+1. zip を展開した状態で、UIAccess-install.bat をダブルクリック
 2. 管理者権限の確認が出るので許可します
 3. このPC用の署名をして C:\Program Files\OneManCursor へ置き、起動します
 ※ OneManCursor-UIAccess.exe 単体では起動しません(署名と Program Files が必要です)

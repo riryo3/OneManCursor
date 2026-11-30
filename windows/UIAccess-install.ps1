@@ -4,9 +4,11 @@
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
-    Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
+    Start-Process powershell -Verb RunAs -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
     exit
 }
+$log = Join-Path $env:TEMP 'OneManCursor-install.log'
+try { Start-Transcript -Path $log -Force | Out-Null } catch { }
 try {
     $src = Join-Path $PSScriptRoot 'OneManCursor-UIAccess.exe'
     if (-not (Test-Path $src)) { throw "OneManCursor-UIAccess.exe が見つかりません: $src" }
@@ -45,4 +47,6 @@ catch {
     Write-Host ''
     Write-Host "失敗しました: $_" -ForegroundColor Red
 }
+Write-Host "ログ: $log"
+try { Stop-Transcript | Out-Null } catch { }
 Read-Host 'Enter キーで閉じます'

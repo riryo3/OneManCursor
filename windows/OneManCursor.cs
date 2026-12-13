@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261130-79";
+    private const string BuildTag = "Build 20261214-80";
 
     private static string SpecId(string spec)
     {
@@ -258,13 +258,13 @@ internal static class Program
 
     private static void SendRaw(string body)
     {
-        byte[] data = Encoding.UTF8.GetBytes(Magic + myId + " " + Interlocked.Increment(ref fastSeq) + " " + body);
+        byte[] data = Encoding.UTF8.GetBytes(LinkSign(Magic + myId + " " + Interlocked.Increment(ref fastSeq) + " " + body));
         SendBytes(data, body);
     }
 
     private static void SendFast(string body)
     {
-        byte[] data = Encoding.UTF8.GetBytes(Magic + myId + " " + Interlocked.Increment(ref fastSeq) + " " + body);
+        byte[] data = Encoding.UTF8.GetBytes(LinkSign(Magic + myId + " " + Interlocked.Increment(ref fastSeq) + " " + body));
         if (body.StartsWith("mv ")) { SendBytes(data, body); return; }
         // 出来事系(enter/leave/キー/クリック等)は落とすと致命的なので、同じデータを3回送る(受け側で重複を捨てる)
         ThreadPool.QueueUserWorkItem(delegate
@@ -279,7 +279,7 @@ internal static class Program
 
     private static void SendHello()
     {
-        byte[] data = Encoding.UTF8.GetBytes(Magic + myId + " 0 hello " + myName + " " + ScrW + "x" + ScrH);
+        byte[] data = Encoding.UTF8.GetBytes(LinkSign(Magic + myId + " 0 hello " + myName + " " + ScrW + "x" + ScrH));
         try { sender.Send(data, data.Length, new IPEndPoint(IPAddress.Broadcast, Port)); }
         catch (Exception) { }
     }
@@ -416,6 +416,7 @@ internal static class Program
             sb.AppendLine("updatecheck=" + (configKv.TryGetValue("updatecheck", out v) ? v : ""));
             sb.AppendLine("paircodes=" + (configKv.TryGetValue("paircodes", out v) ? v : ""));
             sb.AppendLine("pairlastts=" + (configKv.TryGetValue("pairlastts", out v) ? v : ""));
+            sb.AppendLine("secure=" + (configKv.TryGetValue("secure", out v) ? v : ""));
             File.WriteAllText(path, sb.ToString());
         }
         catch (Exception) { }
@@ -622,6 +623,91 @@ internal static class Program
     {
         configKv["paircodes"] = "";
         SaveConfig();
+    }
+
+    // ---- 通信の署名 ----
+    // 合図の末尾に " ~<時刻>.<署名>" を付ける。署名は HMAC-SHA256(コード, 本文|時刻) の先頭12バイト(24桁)。
+    // オンでコードがあるとき、署名の無い・合わない・時刻が±45秒以上ずれた合図は捨てる。
+    // オフのときは、付いている署名を外して今まで通りに読む。限界: 有効な時間内(45秒)の使い回しは防げない
+    private const int LinkTolerance = 45;
+    private static readonly object linkLock = new object();
+    private static long linkCacheTick = -100000;
+    private static bool linkOn;
+    private static byte[] linkSignKey;
+    private static List<byte[]> linkVerifyKeys = new List<byte[]>();
+    private static long linkLastWarn = -100000;
+
+    private static void LinkRefresh()
+    {
+        lock (linkLock)
+        {
+            long now = Environment.TickCount;
+            if (now - linkCacheTick < 1000) return;
+            linkCacheTick = now;
+            List<string> codes = PairCodes();
+            string v;
+            linkOn = codes.Count > 0 && configKv.TryGetValue("secure", out v) && v == "1";
+            linkSignKey = codes.Count > 0 ? Encoding.UTF8.GetBytes(codes[codes.Count - 1]) : null;
+            List<byte[]> keys = new List<byte[]>();
+            foreach (string c in codes) keys.Add(Encoding.UTF8.GetBytes(c));
+            linkVerifyKeys = keys;
+        }
+    }
+
+    private static string LinkMac(byte[] key, string core, long ts)
+    {
+        using (HMACSHA256 h = new HMACSHA256(key))
+        {
+            byte[] m = h.ComputeHash(Encoding.UTF8.GetBytes(core + "|" + ts));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 12; i++) sb.Append(m[i].ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    private static bool LinkSecure() { LinkRefresh(); return linkOn; }
+    private static void LinkInvalidate() { lock (linkLock) { linkCacheTick = -100000; } }
+
+    private static string LinkSign(string text)
+    {
+        LinkRefresh();
+        byte[] key; bool on;
+        lock (linkLock) { key = linkSignKey; on = linkOn; }
+        if (!on || key == null) return text;
+        long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return text + " ~" + ts + "." + LinkMac(key, text, ts);
+    }
+
+    /// 受信した合図から署名を外す。null = 捨てる
+    private static string LinkOpen(string s)
+    {
+        string core = s; long ts = 0; string sig = ""; bool signed = false;
+        int i = s.LastIndexOf(" ~", StringComparison.Ordinal);
+        if (i >= 0)
+        {
+            string tok = s.Substring(i + 2);
+            int dot = tok.IndexOf('.');
+            long t;
+            if (dot > 0 && long.TryParse(tok.Substring(0, dot), out t) && tok.Length - dot - 1 == 24)
+            {
+                core = s.Substring(0, i); ts = t; sig = tok.Substring(dot + 1); signed = true;
+            }
+        }
+        LinkRefresh();
+        List<byte[]> keys; bool on;
+        lock (linkLock) { keys = linkVerifyKeys; on = linkOn; }
+        if (!on) return core;
+        if (!signed || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts) > LinkTolerance) return null;
+        foreach (byte[] k in keys) if (LinkMac(k, core, ts) == sig) return core;
+        return null;
+    }
+
+    private static void LinkNoteRejected(string ip)
+    {
+        long now = Environment.TickCount;
+        if (now - linkLastWarn < 10000) return;
+        linkLastWarn = now;
+        Log("署名の無い/合わない合図を捨てました (" + ip + ")");
     }
 
     private static string PairSign(string code, string from, string target, long ts)
@@ -1581,7 +1667,7 @@ internal static class Program
     // 新しい版があればトレイのメニューで知らせる。入れ替えはユーザーが「更新」を押したときだけ。
     // zip は GitHub が付ける SHA-256 と照合してから使う。動作中の exe は上書きできないが
     // 名前の変更はできるので、古い exe を .old にして新しい exe を置き、再起動する
-    private const string AppVersion = "1.1.10";
+    private const string AppVersion = "1.1.11";
     private const string ReleaseApi = "https://api.github.com/repos/riryo3/OneManCursor/releases/latest";
     private const string WinAsset = "OneManCursor-Windows.zip";
 
@@ -1954,6 +2040,28 @@ internal static class Program
                 Log("ペアリングしました");
                 MessageBox.Show("この端末は、コードを発行した Mac から再起動できるようになりました。", "ペアリングしました");
             });
+            ToolStripMenuItem secureItem = new ToolStripMenuItem("通信に署名する（全端末で同じコードのとき）");
+            string sv;
+            secureItem.Checked = configKv.TryGetValue("secure", out sv) && sv == "1";
+            secureItem.Click += delegate
+            {
+                if (!secureItem.Checked)
+                {
+                    if (PairCodes().Count == 0)
+                    {
+                        MessageBox.Show("先に「ペアリングコードを入力…」で、Mac に表示されたコードを入れてください。", "コードがありません");
+                        return;
+                    }
+                    if (MessageBox.Show("オンにすると、この端末は合図に署名を付け、署名の無い合図や、コードが違う合図は捨てます。\r\n全端末(Mac・Windows・Linux)で、同じコードを使い、同じようにオンにしてください。オンにしていない端末とは、つながらなくなります。",
+                        "通信に署名しますか?", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                }
+                secureItem.Checked = !secureItem.Checked;
+                configKv["secure"] = secureItem.Checked ? "1" : "";
+                SaveConfig();
+                LinkInvalidate();
+                Log("通信の署名: " + (secureItem.Checked ? "オン" : "オフ"));
+            };
+            pairParent.DropDownItems.Add(secureItem);
             pairParent.DropDownItems.Add("ペアリングを解除", null, delegate
             {
                 PairClear();
@@ -2057,6 +2165,8 @@ internal static class Program
             byte[] data = udp.Receive(ref fromEp);
             string s = Encoding.UTF8.GetString(data);
             if (!s.StartsWith(Magic)) continue;
+            s = LinkOpen(s);
+            if (s == null) { LinkNoteRejected(fromEp.Address.ToString()); continue; }
             // 形式: FSWIPE1 <送信元ID> <連番> <種類> [引数...]
             string[] parts = s.Substring(Magic.Length).Split(' ');
             if (parts.Length < 3) continue;

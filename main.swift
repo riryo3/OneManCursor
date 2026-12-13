@@ -12,7 +12,7 @@ import CryptoKit
 // Finder が最前面のときだけ効く。指の動きは MultitouchSupport(Private)で直接読む。
 
 /// ビルド番号(版の確認用。機能を変えたら上げる)
-let buildTag = "Build 20261130-79"
+let buildTag = "Build 20261214-80"
 
 // MARK: - MultitouchSupport の型(コミュニティで知られている定義)
 
@@ -373,12 +373,12 @@ enum LinkNet {
         let union = NSScreen.screens.reduce(NSRect.zero) { $0.union($1.frame) }
         let w = union.width > 0 ? Int(union.width) : 1920
         let h = union.height > 0 ? Int(union.height) : 1080
-        udpSend(magic + "\(machineID) 0 hello \(name) \(w)x\(h)")
+        udpSend(LinkAuth.sign(magic + "\(machineID) 0 hello \(name) \(w)x\(h)"))
     }
 
     /// カーソル共有セッションの全体リセット
     static func sendReset() {
-        let text = magic + "\(machineID) 0 reset"
+        let text = LinkAuth.sign(magic + "\(machineID) 0 reset")
         sendToAllPeers(text)
         udpSend(text)
     }
@@ -420,7 +420,7 @@ enum LinkNet {
     /// スワイプの合図(TCP で全相方へ送り、つながっていない相手向けに UDP でも3回送る)
     static func send(_ wire: String) {
         let seq = UInt64(Date().timeIntervalSince1970 * 1000)
-        let text = magic + "\(machineID) \(seq) \(wire)"
+        let text = LinkAuth.sign(magic + "\(machineID) \(seq) \(wire)")
         DispatchQueue.global().async {
             sendToAllPeers(text)
             for _ in 0..<3 {
@@ -471,7 +471,7 @@ enum LinkNet {
 
     private static func rawSend(_ body: String, copies: Int = 1) {
         fastSeq &+= 1
-        let text = magic + "\(machineID) \(fastSeq) \(body)"
+        let text = LinkAuth.sign(magic + "\(machineID) \(fastSeq) \(body)")
         if emitViaTCP(text, body: body) { return }
         // TCP が無い相手(Windows など)には、IP が分かればユニキャストで送る。
         // Wi-Fi のブロードキャストは遅延と落下が多く、カクつきと合図落ちの原因になるため
@@ -538,8 +538,9 @@ enum LinkNet {
     }
 
     /// 合図1つ分の処理(UDP でも TCP でも共通)
-    static func handlePacket(_ s: String, ip: String) {
-        guard s.hasPrefix(magic) else { return }
+    static func handlePacket(_ raw: String, ip: String) {
+        guard raw.hasPrefix(magic) else { return }
+        guard let s = LinkAuth.open(raw) else { LinkAuth.noteRejected(ip); return }
         let parts = s.dropFirst(magic.count).split(separator: " ")
         guard parts.count >= 3, String(parts[0]) != machineID, let seq = UInt64(parts[1]) else { return }
         let kind = String(parts[2])
@@ -3439,6 +3440,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var updateItem: NSMenuItem!
     var updateAutoItem: NSMenuItem!
     var restartPeersItem: NSMenuItem!
+    var secureItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ n: Notification) {
         migrateDefaultsIfNeeded()
@@ -3554,6 +3556,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pairClear = NSMenuItem(title: "ペアリングを解除（子）", action: #selector(clearPairCodes), keyEquivalent: "")
         pairClear.target = self
         pairMenu.addItem(pairShow); pairMenu.addItem(pairEnter); pairMenu.addItem(pairClear)
+        pairMenu.addItem(.separator())
+        secureItem = NSMenuItem(title: "通信に署名する（全端末で同じコードのとき）", action: #selector(toggleSecureLink), keyEquivalent: "")
+        secureItem.target = self
+        secureItem.state = LinkAuth.enabled ? .on : .off
+        pairMenu.addItem(secureItem)
         pairParent.submenu = pairMenu
         restartPeersItem = NSMenuItem(title: "他の端末を再起動", action: nil, keyEquivalent: "")
         restartPeersItem.submenu = NSMenu()
@@ -3842,6 +3849,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         Pairing.addChildCode(code)
         alert("ペアリングしました", "この端末は、コードを発行した Mac から再起動できるようになりました。")
+    }
+
+    @objc func toggleSecureLink() {
+        if LinkAuth.enabled {
+            LinkAuth.enabled = false
+        } else {
+            let a = NSAlert()
+            a.messageText = "通信に署名しますか?"
+            a.informativeText = "オンにすると、この端末は、合図に署名を付けます。署名の無い合図や、コードが違う合図は、捨てます。\n\n全端末(Mac・Windows・Linux)で、同じコードを使い、同じようにオンにしてください。コードは「ペアリングコードを表示」の10文字です。他の端末には「ペアリングコードを入力」で入れます。オンにしていない端末とは、つながらなくなります。\n\n使うコード: \(Pairing.pretty(Pairing.childCodes.last ?? Pairing.parentCode))"
+            a.addButton(withTitle: "オンにする")
+            a.addButton(withTitle: "キャンセル")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            LinkAuth.enabled = true
+        }
+        secureItem.state = LinkAuth.enabled ? .on : .off
     }
 
     @objc func clearPairCodes() {
@@ -4199,6 +4221,85 @@ final class Updater {
         do { try p.run() } catch { return -1 }
         p.waitUntilExit()
         return p.terminationStatus
+    }
+}
+
+// MARK: - 通信の署名
+// 合図の末尾に " ~<時刻>.<署名>" を付ける。署名は HMAC-SHA256(コード, 本文|時刻) の先頭12バイト。
+// オンのとき、署名の無い・合わない・時刻が±45秒以上ずれた合図は捨てる。
+// オフのときは、付いている署名を外して、今まで通りに読む(署名する相手と混ぜても読める)。
+// 限界: 署名の有効な時間内(45秒)の使い回しは防げない。コードは全端末で同じものを使う。
+enum LinkAuth {
+    static let tolerance = 45
+    private static let defaultsKey = "linkSecure"
+    private static let lock = NSLock()
+    private static var cacheAt = Date.distantPast
+    private static var cache: (on: Bool, sign: SymmetricKey, verify: [SymmetricKey]) = (false, SymmetricKey(size: .bits128), [])
+    private static var lastWarn = Date.distantPast
+
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: defaultsKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: defaultsKey)
+            lock.lock(); cacheAt = .distantPast; lock.unlock()
+        }
+    }
+
+    /// 鍵は1秒ごとに読み直す(1合図ごとに UserDefaults を読むと重いため)
+    private static func state() -> (on: Bool, sign: SymmetricKey, verify: [SymmetricKey]) {
+        lock.lock(); defer { lock.unlock() }
+        if Date().timeIntervalSince(cacheAt) > 1 {
+            cacheAt = Date()
+            let child = Pairing.childCodes
+            let parent = Pairing.parentCode
+            let signCode = child.last ?? parent
+            var codes = child
+            if !codes.contains(parent) { codes.append(parent) }
+            cache = (UserDefaults.standard.bool(forKey: defaultsKey),
+                     SymmetricKey(data: Data(signCode.utf8)),
+                     codes.map { SymmetricKey(data: Data($0.utf8)) })
+        }
+        return cache
+    }
+
+    private static func mac(_ key: SymmetricKey, _ core: String, _ ts: Int) -> String {
+        HMAC<SHA256>.authenticationCode(for: Data("\(core)|\(ts)".utf8), using: key)
+            .prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func sign(_ text: String) -> String {
+        let st = state()
+        guard st.on else { return text }
+        let ts = Int(Date().timeIntervalSince1970)
+        return text + " ~\(ts).\(mac(st.sign, text, ts))"
+    }
+
+    /// 受信した合図から署名を外す。nil = 捨てる
+    static func open(_ s: String) -> String? {
+        var core = s
+        var ts = 0
+        var sig = ""
+        var signed = false
+        if let r = s.range(of: " ~", options: .backwards) {
+            let tok = s[r.upperBound...]
+            let p = tok.split(separator: ".", omittingEmptySubsequences: false)
+            if p.count == 2, let t = Int(p[0]), p[1].count == 24, p[1].allSatisfy({ $0.isHexDigit }) {
+                core = String(s[..<r.lowerBound]); ts = t; sig = String(p[1]); signed = true
+            }
+        }
+        let st = state()
+        guard st.on else { return core }
+        guard signed, abs(Int(Date().timeIntervalSince1970) - ts) <= tolerance else { return nil }
+        return st.verify.contains(where: { mac($0, core, ts) == sig }) ? core : nil
+    }
+
+    /// 捨てたことを、10秒に1回だけログに残す
+    static func noteRejected(_ ip: String) {
+        lock.lock()
+        let due = Date().timeIntervalSince(lastWarn) > 10
+        if due { lastWarn = Date() }
+        lock.unlock()
+        if due { NetLog.shared.log("署名の無い/合わない合図を捨てました (\(ip.isEmpty ? "TCP" : ip))") }
     }
 }
 

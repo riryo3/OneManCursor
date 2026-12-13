@@ -19,6 +19,8 @@ Wayland でも X11 でも動くよう、/dev/uinput の仮想マウス・仮想�
 
 import argparse
 import fcntl
+import hashlib
+import hmac
 import os
 import random
 import re
@@ -32,8 +34,10 @@ import time
 
 PORT = 45987
 MAGIC = "FSWIPE1 "
-BUILD_TAG = "Linux Build 20261213-1"
+BUILD_TAG = "Linux Build 20261214-2"
 HELD_TIMEOUT_SEC = 6.0
+LINK_TOLERANCE = 45          # 署名の時刻の許容差(秒)
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 # ---- Linux の入力イベント番号 (linux/input-event-codes.h) ----
 EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
@@ -80,6 +84,12 @@ MOD_BIT = {56: 0x20000, 60: 0x20000, 59: 0x40000, 62: 0x40000,
            58: 0x80000, 61: 0x80000, 55: 0x100000, 54: 0x100000}
 ALL_MOD_KEYS = [KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTCTRL, KEY_RIGHTCTRL,
                 KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTMETA, KEY_RIGHTMETA]
+
+
+def normalize_code(text):
+    """ペアリングコード(10文字)を正規化する。形が正しくなければ None"""
+    c = "".join(ch for ch in text.upper() if ch not in "- \t")
+    return c if len(c) == 10 and all(ch in CODE_ALPHABET for ch in c) else None
 
 
 def log(msg):
@@ -255,6 +265,8 @@ class App:
         self.held_mods = set()   # Mac の修飾キーコード
         self.last_remote = time.time()
         self.keymap = dict(MAC_TO_LINUX)
+        self.code = None         # 署名に使うコード (設定にあるときだけ署名する)
+        self.last_reject = 0.0
 
         self.load_config()
         if args.name:
@@ -303,6 +315,8 @@ class App:
             self.push_px = 0
         if self.kv.get("solo") == "1":
             self.solo = True
+        if self.kv.get("secure") == "1":
+            self.code = normalize_code(self.kv.get("code", ""))
         if new_id:
             self.save_config()
 
@@ -317,11 +331,41 @@ class App:
                      "push=" + self.kv.get("push", ""),
                      "solo=" + ("1" if self.solo else ""),
                      "screen=" + self.kv.get("screen", ""),
+                     "code=" + self.kv.get("code", ""),
+                     "secure=" + self.kv.get("secure", ""),
                      "cmd=" + self.kv.get("cmd", "")]
             with open(self.cfg_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
         except OSError as e:
             log("設定を書けませんでした: %s" % e)
+
+    # ---- 通信の署名 ----
+    # 合図の末尾に " ~<時刻>.<署名>" を付ける。署名は HMAC-SHA256(コード, 本文|時刻) の先頭12バイト(24桁)。
+    # コードがあるとき、署名の無い・合わない・時刻が±45秒以上ずれた合図は捨てる。
+    # shortcut: 有効な時間内(45秒)の使い回しは防げない、必要なら連番の記録を足す
+    def _mac(self, core, ts):
+        return hmac.new(self.code.encode(), ("%s|%d" % (core, ts)).encode("utf-8"),
+                        hashlib.sha256).hexdigest()[:24]
+
+    def sign(self, text):
+        if not self.code:
+            return text
+        ts = int(time.time())
+        return "%s ~%d.%s" % (text, ts, self._mac(text, ts))
+
+    def open_packet(self, s):
+        """署名を外した本文を返す。None なら捨てる"""
+        core, ts, sig = s, 0, None
+        i = s.rfind(" ~")
+        if i >= 0:
+            m = re.fullmatch(r"(\d+)\.([0-9a-f]{24})", s[i + 2:])
+            if m:
+                core, ts, sig = s[:i], int(m.group(1)), m.group(2)
+        if not self.code:
+            return core
+        if sig is None or abs(time.time() - ts) > LINK_TOLERANCE:
+            return None
+        return core if hmac.compare_digest(self._mac(core, ts), sig) else None
 
     # ---- 送信 ----
     def _send_bytes(self, data, body):
@@ -338,7 +382,7 @@ class App:
         with self.lock:
             self.seq += 1
             seq = self.seq
-        data = (MAGIC + self.id + " " + str(seq) + " " + body).encode("utf-8")
+        data = self.sign(MAGIC + self.id + " " + str(seq) + " " + body).encode("utf-8")
         if body.startswith("mv "):
             self._send_bytes(data, body)
             return
@@ -391,7 +435,7 @@ class App:
             time.sleep(0.004)
 
     def send_hello(self):
-        data = (MAGIC + self.id + " 0 hello " + self.name + " %dx%d" % (self.W, self.H)).encode("utf-8")
+        data = self.sign(MAGIC + self.id + " 0 hello " + self.name + " %dx%d" % (self.W, self.H)).encode("utf-8")
         try:
             self.sock.sendto(data, ("255.255.255.255", PORT))
         except OSError:
@@ -714,6 +758,12 @@ class App:
             return
         if not s.startswith(MAGIC):
             return
+        s = self.open_packet(s)
+        if s is None:
+            if time.time() - self.last_reject > 10:
+                self.last_reject = time.time()
+                log("署名の無い/合わない合図を捨てました (%s)" % addr[0])
+            return
         parts = s[len(MAGIC):].split(" ")
         if len(parts) < 3:
             return
@@ -804,6 +854,7 @@ def main():
     ap.add_argument("--screen", help="画面の大きさ 例: 1920x1080")
     ap.add_argument("--cmd", choices=["ctrl", "super"], help="Mac の⌘キーの割り当て (既定: ctrl)")
     ap.add_argument("--config", help="設定ファイルの場所")
+    ap.add_argument("--code", help="通信の署名に使うコード (Mac の「ペアリングコードを表示」の10文字)。設定に保存。off で署名をやめる")
     args = ap.parse_args()
 
     cfg = args.config or os.path.join(os.path.expanduser("~"), ".config", "OneManCursor", "OneManCursor.ini")
@@ -831,7 +882,20 @@ def main():
             log("README-Linux.txt の「最初の準備」を行ってください")
             sys.exit(1)
 
-    App(out, size[0], size[1], cfg, args).run()
+    app = App(out, size[0], size[1], cfg, args)
+    if args.code:
+        if args.code.lower() == "off":
+            app.kv["secure"] = ""
+            app.code = None
+        else:
+            code = normalize_code(args.code)
+            if not code:
+                log("コードは10文字です (例: ABCDE-FGHJK)")
+                sys.exit(1)
+            app.kv["code"], app.kv["secure"], app.code = code, "1", code
+        app.save_config()
+    log("通信の署名: " + ("オン" if app.code else "オフ"))
+    app.run()
 
 
 if __name__ == "__main__":

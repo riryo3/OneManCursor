@@ -48,6 +48,8 @@ Wayland でも X11 でも動きます (仮想のマウスとキーボードを�
    --name 名前        Mac の画面に出る名前を変える
    --cmd ctrl|super   Mac の ⌘ キーの割り当て (最初は ctrl。⌘+C が Ctrl+C になります)
    --dry-run          何も動かさず、やることを表示するだけ (ためすとき用)
+   --code コード      通信に署名する (Mac の「ペアリングコードを表示」の10文字。設定に保存。off でやめる)
+                      全端末で同じコードにしてオンにしてください。オンにしていない端末とは、つながらなくなります
 設定は ~/.config/OneManCursor/OneManCursor.ini に保存されます (手で直さなくてOK)。
 
 ■ 対応していること (Wayland: grim と ImageMagick が必要)

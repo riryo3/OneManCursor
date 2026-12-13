@@ -269,6 +269,9 @@ class App:
         self.code = None         # 署名に使うコード (設定にあるときだけ署名する)
         self.last_reject = 0.0
         self.glow_key = "none"
+        self.peer_seen = {}      # id -> 最後に合図を受けた時刻
+        self.status_key = ""
+        self.status_at = 0.0
 
         self.load_config()
         if args.name:
@@ -474,6 +477,23 @@ class App:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass  # プラグインの無い環境では、何も出さない
+
+    # ---- 右上の状態表示 (プラグインの status) ----
+    def push_status(self):
+        """変わったときと30秒ごとに、状態をプラグインへ送る (プラグインが入れ替わっても戻るように)"""
+        now = time.time()
+        with self.lock:
+            n = sum(1 for t in self.peer_seen.values() if now - t < 20)
+            st = "here" if self.holding else ("away" if self.forward_to else ("ok" if n else "none"))
+        key = "%s,%d,%d" % (st, n, 1 if self.code else 0)
+        if key == self.status_key and now - self.status_at < 30:
+            return
+        self.status_key, self.status_at = key, now
+        try:
+            subprocess.Popen(["omarchy-shell", "onemancursor", "status", key],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
     # ---- 隣の管理 ----
     def find_link(self, d, ratio):
@@ -812,6 +832,7 @@ class App:
         rest = parts[3:]
         with self.lock:
             self.peer_ips[sender] = addr[0]
+            self.peer_seen[sender] = time.time()
             if kind == "hello":
                 name = " ".join(rest)
                 if rest and re.fullmatch(r"\d+x\d+", rest[-1]):
@@ -870,6 +891,7 @@ class App:
             while True:
                 time.sleep(0.5)
                 self.check_held_timeout()
+                self.push_status()
 
         threading.Thread(target=hello_loop, daemon=True).start()
         threading.Thread(target=watch_loop, daemon=True).start()

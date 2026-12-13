@@ -14,8 +14,6 @@
 
 ![4台(Mac mini・Windows・MacBook Air・Linux)のレイアウト編集](docs/layout-editor-4machines.png)
 
-![レイアウト編集](docs/layout-editor.png)
-
 ![画面サムネイル付きのレイアウト編集](docs/layout-thumbnails.png)
 
 編集画面を開いている間は、各タイルにそのマシンの画面のサムネイルが数秒遅れで表示されます。上の画像では右下の MacBook Air で Mission Control が開いている様子まで見えています（切り替え画面の連動で全マシンが開いたところです）。掲載用に、画面の中身はぼかしてあります。

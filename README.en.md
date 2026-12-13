@@ -14,8 +14,6 @@ It also syncs work across machines: Mission Control / Task View sync opens the w
 
 ![Layout editor with four machines: Mac mini, Windows, MacBook Air and Linux](docs/layout-editor-4machines.png)
 
-![Layout editor](docs/layout-editor.png)
-
 ![Layout editor with screen thumbnails](docs/layout-thumbnails.png)
 
 While the editor is open, each tile shows a thumbnail of that machine's screen, a few seconds behind. In the image above you can even see Mission Control open on the MacBook Air at the bottom right — all machines opened it together via the sync feature. Screen contents are blurred in these screenshots for posting.

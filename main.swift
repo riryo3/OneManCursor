@@ -12,7 +12,7 @@ import CryptoKit
 // Finder が最前面のときだけ効く。指の動きは MultitouchSupport(Private)で直接読む。
 
 /// ビルド番号(版の確認用。機能を変えたら上げる)
-let buildTag = "Build 20261214-82"
+let buildTag = "Build 20261214-83"
 
 // MARK: - MultitouchSupport の型(コミュニティで知られている定義)
 
@@ -1185,9 +1185,21 @@ final class CursorShare {
     /// 先頭が "FSWIPE1 " でないデータは、全端末が読み捨てる。20Hz の ping では、遅れがほぼ消えることを測定した
     private func startWifiKeepAlive() {
         guard keepAliveTimer == nil else { return }
+        var tick = 0
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self, let id = self.awayTo ?? self.forwardTo, let ip = LinkNet.peers[id]?.ip, !ip.isEmpty else { return }
-            LinkNet.keepAlive(to: ip)
+            guard let self, let id = self.awayTo ?? self.forwardTo else { tick = 0; return }
+            let info = LinkNet.peers[id]
+            // 渡し先が15秒以上(hello 3回分)応答しないとき、入力を飲んだまま戻れなくなる(再起動・電源断・署名の食い違い)。
+            // 手元へ戻して、キーボードとマウスを返す
+            tick += 1
+            if tick % 20 == 0, info == nil || Date().timeIntervalSince(info!.seen) > 15 {
+                self.resetSession()
+                self.centerCursor()
+                self.status("カーソル共有： 渡し先が応答しないため、手元へ戻しました")
+                tick = 0
+                return
+            }
+            if let ip = info?.ip, !ip.isEmpty { LinkNet.keepAlive(to: ip) }
         }
         RunLoop.main.add(t, forMode: .common)
         keepAliveTimer = t

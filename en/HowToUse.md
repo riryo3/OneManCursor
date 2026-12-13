@@ -56,9 +56,21 @@ You can change the values in the menu item "Screen Transition Settings."
 2. If you used the earlier standalone apps (FinderSwipe / AlwaysCursor), **quit them before** launching this one (running both makes gestures and cursor display conflict). Your settings (machine ID, layout, cursor shape and color, etc.) are carried over automatically on first launch
 3. Permissions are required: in System Settings → Privacy & Security, allow "OneManCursor" under both **Device Control and Data Access** and **Input Monitoring** (the menu has items that open these)
 
+## Connecting Windows and Linux
+
+- **Only a Mac can be the origin.** Windows and Linux are the machines being driven. The layout is also edited on a Mac.
+- **Windows**: Run `OneManCursor.exe` from `OneManCursor-Windows.zip`. Check "Start with Windows" in the tray menu to launch it at every sign-in. On a PC without a mouse, a "fake cursor" is drawn only while a Mac is driving it. Settings are stored in `%APPDATA%\OneManCursor`.
+- **Linux (prototype, Omarchy / Hyprland)**: Use `linux/` from the repository and start it with `python3 onemancursor_linux.py`. First set up access to `/dev/uinput` and allow UDP 45987 through the firewall (see `linux/README-Linux.txt`, in Japanese). It shows glowing screen edges and a status indicator in the bar.
+
+## Updates, Pairing and Signing
+
+- **Updates**: Use "Check for Updates" in the menu to download and install a new version (the app restarts). Turn on the automatic check to check once a day.
+- **Pairing (remote restart)**: On the parent Mac, choose "Show Pairing Code", then enter the same 10 characters on each machine you want to restart. Use "Restart other machines" in the parent's menu to restart the app on those machines.
+- **Signed signals (optional)**: Turn on "Sign communication" under "Pairing" to attach a signature to every signal and drop unsigned signals and signals made with a different code. This keeps other devices on your LAN from sending fake input (it is not encryption). **Enter the same code on every machine and turn it on everywhere**; machines without it will no longer connect. On Linux, start with `python3 onemancursor_linux.py --code CODE`.
+
 ## Notes
 
-- The signaling (UDP) and cursor sharing (TCP) have no authentication. This is a prototype intended for use on a home LAN
+- Traffic is not encrypted, and unless you turn on "Sign communication", the signaling (UDP) and cursor sharing (TCP) have no authentication either. This is a prototype intended for use on a home LAN
 - During cursor sharing, text being composed in an IME is not passed correctly to the other machine's screen (typing in Latin characters is recommended)
 
 ## Move the Cursor to a Dialog's Default Button

@@ -6,7 +6,7 @@
 //       Chromium 系: 戻る = Alt+← / 進む = Alt+→ (履歴移動のみ)
 //  2) カーソル共有の参加者 → 合図でカーソルを受け取り、自分の画面で再現する。
 //     隣がいる端を越えたら次の相手へ中継し、来た相手の側の端を越えたら返す。
-// 設定は OneManCursor.ini (この exe と同じフォルダ) に書く:
+// 設定は %APPDATA%\OneManCursor\OneManCursor.ini に書く(初回だけ、exe と同じフォルダの ini を引き継ぐ):
 //   name=表示名 / id=自分のID(自動生成) / links=隣の割り当て(自動) / push=端の押し込み量(px、0=即時)
 
 using System;
@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261214-83";
+    private const string BuildTag = "Build 20261214-84";
 
     private static string SpecId(string spec)
     {
@@ -286,37 +286,34 @@ internal static class Program
 
     // ---- 設定ファイル ----
     private static string configPathCache;
-    /// 設定ファイルの場所。exe のフォルダに書き込めればそこ、書き込めない場所(Program Files など)なら
-    /// %APPDATA%\OneManCursor。置き場所が変わっても ID が変わらないよう、場所は書き込み可否だけで決める
+    /// 設定ファイルは %APPDATA%\OneManCursor に置く。zip を新しいフォルダへ展開したり、exe を移したりしても、
+    /// ID とレイアウトが消えない(Mac 側で別の端末に見えるのを防ぐ)。初回だけ、exe のフォルダの ini を引き継ぐ
     private static string ConfigPath()
     {
         if (configPathCache != null) return configPathCache;
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        string ad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OneManCursor");
+        string path = Path.Combine(ad, "OneManCursor.ini");
         try
         {
-            string probe = Path.Combine(dir, ".config-probe");
-            File.WriteAllText(probe, ""); File.Delete(probe);
-            configPathCache = Path.Combine(dir, "OneManCursor.ini");
+            Directory.CreateDirectory(ad);
+            if (!File.Exists(path))
+            {
+                string dir = AppDomain.CurrentDomain.BaseDirectory;
+                foreach (string old in new string[] { "OneManCursor.ini", "FinderSwipePeer.ini" })
+                {
+                    string src = Path.Combine(dir, old);
+                    if (File.Exists(src)) { File.Copy(src, path); break; }
+                }
+            }
         }
-        catch (Exception)
-        {
-            string ad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OneManCursor");
-            try { Directory.CreateDirectory(ad); } catch (Exception) { }
-            configPathCache = Path.Combine(ad, "OneManCursor.ini");
-        }
-        return configPathCache;
+        catch (Exception) { }
+        configPathCache = path;
+        return path;
     }
 
     private static void LoadConfig()
     {
         string path = ConfigPath();
-        string dir = Path.GetDirectoryName(path);
-        // 旧名(FinderSwipePeer.ini)の設定があれば引き継ぐ(ID が変わると Mac 側で別人に見えるため)
-        string oldPath = Path.Combine(dir, "FinderSwipePeer.ini");
-        if (!File.Exists(path) && File.Exists(oldPath))
-        {
-            try { File.Copy(oldPath, path); } catch (Exception) { }
-        }
         Dictionary<string, string> kv = configKv;
         if (File.Exists(path))
         {

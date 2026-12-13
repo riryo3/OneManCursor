@@ -12,7 +12,7 @@ import CryptoKit
 // Finder が最前面のときだけ効く。指の動きは MultitouchSupport(Private)で直接読む。
 
 /// ビルド番号(版の確認用。機能を変えたら上げる)
-let buildTag = "Build 20261214-81"
+let buildTag = "Build 20261214-82"
 
 // MARK: - MultitouchSupport の型(コミュニティで知られている定義)
 
@@ -380,7 +380,16 @@ enum LinkNet {
     static func sendReset() {
         let text = LinkAuth.sign(magic + "\(machineID) 0 reset")
         sendToAllPeers(text)
-        udpSend(text)
+        // 非常口は落とせない。Wi-Fi のブロードキャストは落ちやすいので、分かっている相手へは
+        // ユニキャストでも送り、全体を10ms間隔で3回送る(受け側のリセットは何度届いても同じ結果)
+        let ips = Set(peers.values.filter { Date().timeIntervalSince($0.seen) < 30 && !$0.ip.isEmpty }.map { $0.ip })
+        DispatchQueue.global().async {
+            for i in 0..<3 {
+                udpSend(text)
+                for ip in ips { udpSend(text, toIP: ip) }
+                if i < 2 { Thread.sleep(forTimeInterval: 0.01) }
+            }
+        }
     }
 
     /// 自分の識別子(自分の送った合図を自分で受けないため)

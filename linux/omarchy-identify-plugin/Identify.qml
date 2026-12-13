@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
@@ -22,7 +23,13 @@ Item {
   property string stState: ""
   property int stPeers: 0
   property bool stSigned: false
-  Timer { id: staleTimer; interval: 60000; onTriggered: root.stState = "" }  // アプリが止まったら消す
+  // 状態はバー(トレイ)のウィジェットが読む。ファイル経由なので、Identify.qml と BarWidget.qml は別々に読み込まれても動く
+  Process { id: writer }
+  function publish(spec) {
+    writer.command = ["sh", "-c", "printf '%s' \"$1\" > \"${XDG_RUNTIME_DIR:-/tmp}/onemancursor.status.tmp\" && mv -f \"${XDG_RUNTIME_DIR:-/tmp}/onemancursor.status.tmp\" \"${XDG_RUNTIME_DIR:-/tmp}/onemancursor.status\"", "sh", spec]
+    writer.running = true
+  }
+  Timer { id: staleTimer; interval: 60000; onTriggered: { root.stState = ""; root.publish("") } }  // アプリが止まったら消す
 
   Timer { id: hideTimer; interval: 1600; onTriggered: root.shown = false }
 
@@ -41,6 +48,7 @@ Item {
       root.stState = p[0]
       root.stPeers = parseInt(p[1])
       root.stSigned = p[2] === "1"
+      root.publish(spec)
       staleTimer.restart()
       return "ok"
     }
@@ -120,51 +128,6 @@ Item {
       font.bold: true
       horizontalAlignment: Text.AlignHCenter
       wrapMode: Text.WordWrap
-    }
-  }
-
-  // 右上の小さな状態表示 (クリックは素通り)
-  PanelWindow {
-    visible: root.stState !== ""
-    WlrLayershell.namespace: "onemancursor-status"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    exclusionMode: ExclusionMode.Ignore
-    anchors { right: true; top: true }
-    margins { right: Style.space(8); top: Style.space(36) }
-    implicitWidth: pill.width
-    implicitHeight: pill.height
-    color: "transparent"
-    mask: Region {}
-
-    Rectangle {
-      id: pill
-      width: row.implicitWidth + Style.space(20)
-      height: row.implicitHeight + Style.space(10)
-      radius: height / 2
-      color: "#cc000000"
-      Row {
-        id: row
-        anchors.centerIn: parent
-        spacing: Style.space(8)
-        Rectangle {
-          width: Style.space(12); height: width; radius: width / 2
-          anchors.verticalCenter: parent.verticalCenter
-          color: root.stState === "here" ? "#3b82f6"
-               : root.stState === "away" ? "#f59e0b"
-               : root.stState === "ok" ? "#34c759" : "#8b8b8b"
-        }
-        Text {
-          textFormat: Text.PlainText
-          color: "white"
-          font.family: Style.font.family
-          font.pixelSize: Style.space(14)
-          text: "ワンマンカーソル " + (root.stState === "here" ? "操作中"
-              : root.stState === "away" ? "渡し中"
-              : root.stState === "ok" ? root.stPeers + "台" : "相手なし")
-              + (root.stSigned ? " 署名" : "")
-        }
-      }
     }
   }
 }

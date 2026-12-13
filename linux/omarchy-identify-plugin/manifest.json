@@ -2,11 +2,24 @@
   "schemaVersion": 1,
   "id": "onemancursor.identify",
   "name": "OneManCursor identify overlay",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "OneManCursor",
   "license": "MIT",
   "description": "Shows this machine's name over the whole screen for 1.6 s when the Mac's \"画面で確認\" button is pressed, and lights the screen edges toward neighbouring machines.",
-  "kinds": ["panel"],
+  "kinds": [
+    "panel",
+    "bar-widget"
+  ],
   "keepLoaded": true,
-  "entryPoints": { "panel": "Identify.qml" }
+  "entryPoints": {
+    "panel": "Identify.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "OneManCursor",
+    "description": "Connection status of OneManCursor",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
 }

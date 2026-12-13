@@ -56,9 +56,11 @@ Wayland でも X11 でも動きます (仮想のマウスとキーボードを�
 - レイアウト編集のサムネイル: Mac の「レイアウトを編集…」を開いている間、画面の縮小画像
   (幅 320px の JPEG) を返します。必要なもの: grim, ImageMagick (magick)
   ※ 画面の内容がそのまま Mac に送られます。通信は暗号化されません。
+- 端の光る表示: カーソルを持っている間、移動できる端に近づくと、行き先のマシンの色で、画面の端が光ります
+  (Mac / Windows 版と同じ見た目)。下の「画面で確認」と同じ Omarchy プラグインを使います。
 - 「画面で確認」: Mac のボタンで、この画面に名前入りの色付きオーバーレイを 1.6 秒出します。
   Omarchy なら omarchy-identify-plugin/ を ~/.config/omarchy/plugins/onemancursor.identify/
-  にコピーして、次を実行します:
+  にコピーして(更新するときも、上書きコピーします)、次を実行します:
      omarchy plugin enable onemancursor.identify
   (Omarchy のシェルを再起動すると有効になります。omarchy-restart-shell)
   このプラグインがない環境では、この合図は何も起こさず無視されます。

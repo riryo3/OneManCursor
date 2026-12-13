@@ -18,6 +18,7 @@ Wayland でも X11 でも動くよう、/dev/uinput の仮想マウス・仮想�
 """
 
 import argparse
+import colorsys
 import fcntl
 import hashlib
 import hmac
@@ -267,6 +268,7 @@ class App:
         self.keymap = dict(MAC_TO_LINUX)
         self.code = None         # 署名に使うコード (設定にあるときだけ署名する)
         self.last_reject = 0.0
+        self.glow_key = "none"
 
         self.load_config()
         if args.name:
@@ -441,6 +443,38 @@ class App:
         except OSError:
             pass
 
+    # ---- 端の光る表示 (Omarchy プラグイン onemancursor.identify の glow) ----
+    GLOW_NEAR_PX = 56
+
+    def peer_color(self, pid):
+        hx = self.color_map.get(pid)
+        if hx and re.fullmatch(r"#[0-9A-Fa-f]{6}", hx):
+            return hx
+        # Mac 版と同じ既定色: ID の djb2 ハッシュ → 色相、彩度 0.65・明度 0.95
+        h = 5381
+        for ch in pid:
+            h = (h * 33 + ord(ch)) & 0xFFFFFFFFFFFFFFFF
+        r, g, b = colorsys.hsv_to_rgb((h % 360) / 360.0, 0.65, 0.95)
+        return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+    def update_glow(self):
+        """持っている間、端の近くに来たら、移動先を全部、その相手の色で光らせる"""
+        spec = "none"
+        if self.holding and self.forward_to is None and self.links:
+            x, y = self.vx, self.vy
+            dist = {"left": x, "right": self.W - x, "up": y, "down": self.H - y}
+            if any(dist.get(l.dir, 1e9) <= self.GLOW_NEAR_PX for l in self.links):
+                spec = ";".join("%s,%.4f,%.4f,%s" % (l.dir, l.span()[0], l.span()[1], self.peer_color(l.id))
+                                for l in self.links)
+        if spec == self.glow_key:
+            return
+        self.glow_key = spec
+        try:
+            subprocess.Popen(["omarchy-shell", "onemancursor", "glow", spec],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass  # プラグインの無い環境では、何も出さない
+
     # ---- 隣の管理 ----
     def find_link(self, d, ratio):
         for l in self.links:
@@ -537,6 +571,7 @@ class App:
             self.forward_to = nxt
             self.holding = False
             log("カーソル共有: %s へ渡しました" % self.peer_name(nxt))
+        self.update_glow()
         return True
 
     def send_at_self(self):
@@ -638,6 +673,7 @@ class App:
             self.vx = min(max(self.vx, 0), W - 1)
             self.vy = min(max(self.vy, 0), H - 1)
             self.warp()
+            self.update_glow()
         elif kind in ("dn", "up"):
             if not args:
                 return
@@ -732,6 +768,7 @@ class App:
                 self.position_at_edge(d, ratio, sender)
             log("カーソル共有: %s から受け取りました" % self.peer_name(sender))
             self.send_at_self()
+            self.update_glow()
         elif kind == "leave":
             if self.forward_to == sender and args:
                 try:
@@ -745,6 +782,7 @@ class App:
                     self.position_at_edge(d, ratio, sender)
                 log("カーソル共有: 戻ってきました")
                 self.send_at_self()
+                self.update_glow()
         else:
             if self.holding:
                 self.apply_cursor(kind, args)
@@ -792,6 +830,7 @@ class App:
                     self.vx, self.vy = self.W / 2, self.H / 2
                     self.warp()
                 log("カーソル共有: リセットされました")
+                self.update_glow()
                 return
             if kind in ("back", "forward", "parent", "open"):
                 return  # スワイプの合図は未対応

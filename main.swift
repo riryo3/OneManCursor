@@ -12,7 +12,7 @@ import CryptoKit
 // Finder が最前面のときだけ効く。指の動きは MultitouchSupport(Private)で直接読む。
 
 /// ビルド番号(版の確認用。機能を変えたら上げる)
-let buildTag = "Build 20261214-80"
+let buildTag = "Build 20261214-81"
 
 // MARK: - MultitouchSupport の型(コミュニティで知られている定義)
 
@@ -390,6 +390,8 @@ enum LinkNet {
         UserDefaults.standard.set(s, forKey: "machineID")
         return s
     }()
+
+    static func keepAlive(to ip: String) { udpSend("KA", toIP: ip) }
 
     private static func udpSend(_ text: String, toIP ip: String? = nil) {
         // 送信用ソケットは1つを使い回す(合図のたびに作り直すとマウス移動が重くなる)
@@ -1164,6 +1166,22 @@ final class CursorShare {
         tapSource = src
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        startWifiKeepAlive()
+    }
+
+    private var keepAliveTimer: Timer?
+
+    /// カーソルを他へ渡している間、渡し先へ、ごく小さな UDP を約50msごとに送る。
+    /// ノートの Wi-Fi は、通信が途切れると省電力になり、次の合図が最大100ms遅れる(戻る瞬間の引っかかり)。
+    /// 先頭が "FSWIPE1 " でないデータは、全端末が読み捨てる。20Hz の ping では、遅れがほぼ消えることを測定した
+    private func startWifiKeepAlive() {
+        guard keepAliveTimer == nil else { return }
+        let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self, let id = self.awayTo ?? self.forwardTo, let ip = LinkNet.peers[id]?.ip, !ip.isEmpty else { return }
+            LinkNet.keepAlive(to: ip)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        keepAliveTimer = t
     }
 
     func removeTap() {

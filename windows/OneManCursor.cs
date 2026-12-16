@@ -46,7 +46,7 @@ internal static class Program
     // マシンの色(ID → "#RRGGBB")。Mac 側の割り当てで配られる(将来のボーダー表示用に保持)
     private static Dictionary<string, string> colorMap = new Dictionary<string, string>();
     // ビルド番号(版の確認用。機能を変えたら上げる)
-    private const string BuildTag = "Build 20261214-84";
+    private const string BuildTag = "Build 20261217-85";
 
     private static string SpecId(string spec)
     {
@@ -93,6 +93,14 @@ internal static class Program
     private static readonly Dictionary<string, DateTime> seenCursor = new Dictionary<string, DateTime>();
     private static readonly Dictionary<string, string> peers = new Dictionary<string, string>();
     private static readonly Dictionary<string, IPAddress> peerIps = new Dictionary<string, IPAddress>();
+    private static readonly Dictionary<string, long> peerSeenTick = new Dictionary<string, long>();
+    /// 相手が今動いているか(合図が15秒以内に届いている。hello は5秒ごと)
+    private static bool PeerAlive(string id)
+    {
+        long t;
+        lock (peerSeenTick) { if (!peerSeenTick.TryGetValue(id, out t)) return false; }
+        return Environment.TickCount - t < 15000;
+    }
     private static long fastSeq = 0;
     private static UdpClient sender;
 
@@ -474,6 +482,8 @@ internal static class Program
         SpecSpan(l.Spec, out s, out e);
         double seg = e > s ? Math.Min(1, Math.Max(0, (ratio - s) / (e - s))) : 0.5;
         string next = l.Id;
+        // 先へ渡すとき、相手が動いていなければ渡さない(起点へ返すときは、そのまま通す)
+        if (next != cameFrom && !PeerAlive(next)) return false;
         string segText = seg.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (next == cameFrom)
         {
@@ -2170,6 +2180,7 @@ internal static class Program
             string from = parts[0];
             if (from == myId) continue;
             peerIps[from] = fromEp.Address;
+            lock (peerSeenTick) { peerSeenTick[from] = Environment.TickCount; }
             string kind = parts[2];
             string[] rest = new string[parts.Length - 3];
             Array.Copy(parts, 3, rest, 0, rest.Length);

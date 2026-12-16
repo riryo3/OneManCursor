@@ -35,7 +35,7 @@ import time
 
 PORT = 45987
 MAGIC = "FSWIPE1 "
-BUILD_TAG = "Linux Build 20261214-2"
+BUILD_TAG = "Linux Build 20261217-3"
 HELD_TIMEOUT_SEC = 6.0
 LINK_TOLERANCE = 45          # 署名の時刻の許容差(秒)
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -578,6 +578,9 @@ class App:
         s, e = l.span()
         seg = min(1.0, max(0.0, (ratio - s) / (e - s))) if e > s else 0.5
         nxt = l.id
+        # 先へ渡すとき、相手が動いていなければ渡さない(起点へ返すときは、そのまま通す)
+        if nxt != self.came_from and time.time() - self.peer_seen.get(nxt, 0) > 15:
+            return False
         seg_text = repr(float(seg))
         if nxt == self.came_from:
             self.send_fast("leave %s %s" % (nxt, seg_text))

@@ -12,7 +12,7 @@ import CryptoKit
 // Finder が最前面のときだけ効く。指の動きは MultitouchSupport(Private)で直接読む。
 
 /// ビルド番号(版の確認用。機能を変えたら上げる)
-let buildTag = "Build 20261214-84"
+let buildTag = "Build 20261217-85"
 
 // MARK: - MultitouchSupport の型(コミュニティで知られている定義)
 
@@ -401,6 +401,12 @@ enum LinkNet {
     }()
 
     static func keepAlive(to ip: String) { udpSend("KA", toIP: ip) }
+
+    /// 相手が今動いているか(hello が15秒以内に届いている = 5秒ごとの名乗りを3回まで取りこぼしても生きている扱い)
+    static func alive(_ id: String) -> Bool {
+        guard let info = peers[id] else { return false }
+        return Date().timeIntervalSince(info.seen) < 15
+    }
 
     private static func udpSend(_ text: String, toIP ip: String? = nil) {
         // 送信用ソケットは1つを使い回す(合図のたびに作り直すとマウス移動が重くなる)
@@ -1475,6 +1481,14 @@ final class CursorShare {
     /// 端に触れていたら相手に渡す。渡したら true
     /// 押し込み量が設定されているときは、端に張り付いたまま外向きに押し込んだ
     /// 合計がその量に達するまで渡さない(端でのバタつき防止にもなる)
+    private var lastDeadNote = Date.distantPast
+    /// 渡せなかった理由を、5秒に1回だけ表示する
+    private func noteDeadTarget(_ id: String) {
+        guard Date().timeIntervalSince(lastDeadNote) > 5 else { return }
+        lastDeadNote = Date()
+        status("カーソル共有： \(peerName(id)) は起動していないため、渡しません")
+    }
+
     private func checkEdges(_ event: CGEvent) -> Bool {
         if soloMode { return false }
         let b = allBounds
@@ -1491,6 +1505,8 @@ final class CursorShare {
         for (dir, hit, ratio, outward) in checks {
             if !hit { edgePush[dir] = 0; continue }
             guard let lk = link(dir: dir, at: ratio) else { continue }
+            // 起動していない(名乗りが届かない)端末には渡さない。端でそのまま止まる
+            guard LinkNet.alive(lk.id) else { noteDeadTarget(lk.id); continue }
             if push > 0 {
                 edgePush[dir, default: 0] += max(0, outward)
                 if edgePush[dir, default: 0] < push { continue }
@@ -1714,6 +1730,8 @@ final class CursorShare {
         guard let lk = link(dir: dir, at: ratio) else { return false }
         let seg = lk.end > lk.start ? min(1, max(0, (ratio - lk.start) / (lk.end - lk.start))) : 0.5
         let next = lk.id
+        // 先へ渡すとき、相手が動いていなければ渡さない(起点へ返すときは、そのまま通す)
+        if next != cameFrom, !LinkNet.alive(next) { noteDeadTarget(next); return false }
         if next == cameFrom {
             LinkNet.sendFast("leave \(next) \(seg)")
             releaseHeldInput(reason: "カーソルを返した")
